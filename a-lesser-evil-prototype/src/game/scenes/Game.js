@@ -2,8 +2,8 @@ import { Scene, Input, Math as PhaserMath } from 'phaser';
 
 const WORLD = { width: 1728, height: 1280 };
 const COLORS = {
-    ink: 0x171b1b, outline: 0x242522, grass: 0x39463b, grassLight: 0x475343,
-    path: 0x78694e, pathLight: 0x8b7959, gold: '#e9c77a', pale: '#e8dfc7'
+    ink: 0x111719, outline: 0x1b2020, grass: 0x2f3a38, grassLight: 0x394441,
+    path: 0x625d54, pathLight: 0x746b5c, gold: '#d9b879', pale: '#d9d4c7'
 };
 
 export class Game extends Scene
@@ -26,6 +26,7 @@ export class Game extends Scene
         // Phaser's display objects (the things that are actually drawn).
         this.makeWorld();
         this.makeActors();
+        this.makeAtmosphere();
         this.makeHud();
 
         // addKeys creates Key objects we can query each frame in update().
@@ -69,6 +70,10 @@ export class Game extends Scene
         this.drawStall(460, 604, 84, 55, 0xa44235); this.drawStall(770, 615, 90, 50, 0xc49b50);
         this.drawStall(1080, 610, 72, 52, 0x7d4a36);
         this.drawTower(1320, 185);
+        // A few pools of lamplight give the road a little warmth against the cold dusk.
+        this.drawLantern(565, 545);
+        this.drawLantern(1170, 540);
+        this.drawLantern(1215, 392);
         // Trees and stones as landmarks around the playable village.
         const trees = [[90,230],[410,240],[810,235],[1120,265],[1540,275],[80,825],[470,1015],[870,1030],[1200,945],[1570,820],[1500,1050],[85,1090],[1080,1050],[390,460],[1160,450]];
         trees.forEach(([x,y]) => this.drawTree(x,y));
@@ -145,6 +150,17 @@ export class Game extends Scene
         g.fillStyle(0x3e3730).fillRect(x + 22, y + 53, 10, 18).fillRect(x + 74, y + 53, 10, 18);
     }
 
+    drawLantern (x, y)
+    {
+        // Layered translucent circles fake a soft pool of light without a
+        // renderer-specific lighting effect, so it also works in Canvas mode.
+        this.add.circle(x, y, 56, 0xe9a34e, 0.035).setDepth(y - 12);
+        this.add.circle(x, y, 34, 0xe9a34e, 0.07).setDepth(y - 11);
+        this.add.rectangle(x, y + 6, 4, 20, 0x3a3024).setDepth(y - 10);
+        const flame = this.add.rectangle(x, y - 7, 7, 9, 0xf3bd68).setDepth(y - 9);
+        this.tweens.add({ targets: flame, alpha: 0.55, scaleY: 0.72, duration: 420, yoyo: true, repeat: -1 });
+    }
+
     makeActors ()
     {
         // A Container groups the pixel shapes into one movable actor. The
@@ -169,6 +185,39 @@ export class Game extends Scene
         this.spawnEnemy('drowner', 1345, 735);
         this.renfri = this.makePerson(1365, 390, 0x7f3531, 0xd5ad79);
         this.renfri.label = this.add.text(1365, 356, 'RENFRI', { fontFamily: 'monospace', fontSize: '11px', color: '#dfc99c', backgroundColor: '#29251e', padding: { x: 4, y: 2 } }).setOrigin(0.5).setDepth(1500);
+    }
+
+    makeAtmosphere ()
+    {
+        // Slow, low-contrast ellipses read as ground fog. They live in world
+        // space, so they drift through the village as the Camera follows Geralt.
+        const wisps = [[250, 580], [620, 680], [970, 580], [1190, 650], [1460, 465], [870, 900]];
+        wisps.forEach(([x, y], i) => {
+            const mist = this.add.ellipse(x, y, 260 + (i % 3) * 70, 24 + (i % 2) * 10, 0xa2aaa0, 0.055)
+                .setDepth(y + 8);
+            this.tweens.add({
+                targets: mist,
+                x: x + (i % 2 ? -115 : 115),
+                alpha: 0.11,
+                duration: 9000 + i * 850,
+                yoyo: true,
+                repeat: -1,
+                ease: 'Sine.InOut'
+            });
+        });
+
+        // Phaser's camera does not have a built-in vignette here, so make a
+        // subtle fixed border from nested translucent rectangles. It sits above
+        // the world but below the HUD (depth 2000), and never scrolls.
+        const vignette = this.add.graphics().setScrollFactor(0).setDepth(1900);
+        const bands = [
+            [0, 0, 18, 768, 0.20], [18, 0, 22, 768, 0.12], [40, 0, 28, 768, 0.07], [68, 0, 32, 768, 0.035],
+            [1006, 0, 18, 768, 0.20], [984, 0, 22, 768, 0.12], [956, 0, 28, 768, 0.07], [924, 0, 32, 768, 0.035],
+            [0, 0, 1024, 12, 0.14], [0, 12, 1024, 16, 0.08], [0, 740, 1024, 28, 0.08], [0, 756, 1024, 12, 0.16]
+        ];
+        bands.forEach(([x, y, w, h, alpha]) => {
+            vignette.fillStyle(0x0b1012, alpha).fillRect(x, y, w, h);
+        });
     }
 
     makePerson (x, y, clothes, skin)
