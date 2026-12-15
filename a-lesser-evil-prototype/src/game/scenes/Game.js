@@ -44,7 +44,7 @@ export class Game extends Scene
         this.makeHud();
 
         // addKeys creates Key objects we can query each frame in update().
-        this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,Q,E,ONE,TWO,R');
+        this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,Q,E,ONE,TWO,THREE,ESC,R');
 
         // Bounds keep the Camera inside the map. startFollow tracks Geralt;
         // the two 0.09 values smooth the camera's movement (horizontal, vertical).
@@ -199,6 +199,14 @@ export class Game extends Scene
         this.spawnEnemy('drowner', 1345, 735);
         this.renfri = this.makePerson(1365, 390, 0x7f3531, 0xd5ad79);
         this.renfri.label = this.add.text(1365, 356, 'RENFRI', { fontFamily: 'monospace', fontSize: '11px', color: '#dfc99c', backgroundColor: '#29251e', padding: { x: 4, y: 2 } }).setOrigin(0.5).setDepth(1500);
+
+        // A villager to challenge from the market-side path.
+        this.gwentNpc = this.makePerson(875, 742, 0x6d5542, 0xc89268);
+        const cards = this.add.graphics();
+        cards.fillStyle(0xd8c79e).fillRect(9, -9, 6, 10).fillRect(15, -7, 6, 10);
+        cards.fillStyle(0x5e4937).fillRect(10, -8, 2, 4).fillRect(16, -6, 2, 4);
+        this.gwentNpc.add(cards);
+        this.gwentNpc.label = this.add.text(875, 708, 'CARD SHARP', { fontFamily: 'monospace', fontSize: '10px', color: '#e2c994', backgroundColor: '#29251e', padding: { x: 4, y: 2 } }).setOrigin(0.5).setDepth(1500);
     }
 
     makeAtmosphere ()
@@ -284,7 +292,7 @@ export class Game extends Scene
         this.healthText = this.add.text(34, 54, 'VITALITY', { fontFamily: 'monospace', fontSize: '10px', color: '#c7bca2' }).setScrollFactor(0).setDepth(2001);
         this.hearts = this.add.text(120, 50, '♥ ♥ ♥ ♥ ♥', { fontFamily: 'monospace', fontSize: '16px', color: '#bd5948' }).setScrollFactor(0).setDepth(2001);
         this.goal = this.add.text(34, 77, 'CLEAR THE ROAD  ·  FIND THE OLD TOWER', { fontFamily: 'monospace', fontSize: '9px', color: '#a9a28d' }).setScrollFactor(0).setDepth(2001);
-        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nQ  IGNI\nE  SPEAK', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
+        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nQ  IGNI\nE  TALK / GWENT', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
         this.igniStatus = this.add.text(34, 101, 'Q  IGNI  READY', { fontFamily: 'monospace', fontSize: '10px', color: '#e7a14f' }).setScrollFactor(0).setDepth(2001);
         this.message = this.add.text(512, 718, '', { fontFamily: 'monospace', fontSize: '13px', color: '#f0d99c', align: 'center', backgroundColor: '#181a17dd', padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(2002);
         this.objective = this.add.text(1008, 738, 'BLAVIKEN  ·  DUSK', { fontFamily: 'monospace', fontSize: '10px', color: '#b9aa89' }).setOrigin(1).setScrollFactor(0).setDepth(2001);
@@ -319,6 +327,11 @@ export class Game extends Scene
         // Phaser calls update every frame. delta is elapsed milliseconds;
         // convert to seconds so movement speeds are expressed as pixels/second.
         if (!this.started || this.ended) return;
+        if (this.gwent)
+        {
+            this.updateGwent();
+            return;
+        }
         const dt = Math.min(delta / 1000, 0.04);
         const p = this.player;
         p.attack = Math.max(0, p.attack - dt); p.invuln = Math.max(0, p.invuln - dt);
@@ -353,6 +366,19 @@ export class Game extends Scene
         this.goal.setText(`${this.enemies.length ? `THREATS REMAINING: ${this.enemies.length}` : 'THE ROAD IS QUIET'}  ·  FIND RENFRI`);
         this.renfri.setDepth(this.renfri.y + 20);
         this.renfri.label.setPosition(this.renfri.x, this.renfri.y - 34);
+        this.gwentNpc.setDepth(this.gwentNpc.y + 20);
+        this.gwentNpc.label.setPosition(this.gwentNpc.x, this.gwentNpc.y - 34);
+        const nearCardSharp = PhaserMath.Distance.Between(p.x, p.y, this.gwentNpc.x, this.gwentNpc.y) < 70;
+        if (nearCardSharp)
+        {
+            this.message.setText('Press E to play Gwent');
+            if (Input.Keyboard.JustDown(this.keys.E))
+            {
+                this.openGwent();
+                return;
+            }
+        }
+        else if (this.message.text === 'Press E to play Gwent') this.message.setText('');
         const nearRenfri = PhaserMath.Distance.Between(p.x, p.y, this.renfri.x, this.renfri.y) < 70;
         if (!this.choice && nearRenfri && this.enemies.length === 0)
         {
@@ -458,6 +484,116 @@ export class Game extends Scene
             enemy.flame = this.add.circle(enemy.x, enemy.y - 17, 7, 0xffa33b, 0.9).setDepth(enemy.y + 40);
             this.tweens.add({ targets: enemy.flame, scale: 1.45, alpha: 0.45, duration: 130, yoyo: true, repeat: -1 });
         }
+    }
+
+    openGwent ()
+    {
+        // The match runs as a small screen-space overlay. Returning early from
+        // update() freezes the village while the two players take turns.
+        this.gwent = {
+            hand: [
+                { name: 'Wolf Scout', power: 2 },
+                { name: 'Silver Blade', power: 4 },
+                { name: 'White Wolf', power: 6 }
+            ],
+            npcHand: [2, 4, 6],
+            wins: 0,
+            losses: 0,
+            ties: 0,
+            round: 0,
+            lastRound: 'Choose a card to begin.',
+            finished: false
+        };
+        this.playSfx('choice', 0.3, 0.9);
+        this.renderGwent();
+    }
+
+    updateGwent ()
+    {
+        if (Input.Keyboard.JustDown(this.keys.ESC))
+        {
+            this.closeGwent();
+            return;
+        }
+
+        if (this.gwent.finished)
+        {
+            if (Input.Keyboard.JustDown(this.keys.R)) this.openGwent();
+            return;
+        }
+
+        if (Input.Keyboard.JustDown(this.keys.ONE)) this.playGwentCard(0);
+        else if (Input.Keyboard.JustDown(this.keys.TWO)) this.playGwentCard(1);
+        else if (Input.Keyboard.JustDown(this.keys.THREE)) this.playGwentCard(2);
+    }
+
+    playGwentCard (handIndex)
+    {
+        const match = this.gwent;
+        const playerCard = match.hand.splice(handIndex, 1)[0];
+        if (!playerCard) return;
+
+        const npcIndex = PhaserMath.Between(0, match.npcHand.length - 1);
+        const npcCard = match.npcHand.splice(npcIndex, 1)[0];
+        match.round++;
+
+        if (playerCard.power > npcCard) match.wins++;
+        else if (playerCard.power < npcCard) match.losses++;
+        else match.ties++;
+
+        match.lastRound = `Round ${match.round}: ${playerCard.name} (${playerCard.power}) vs the card sharp (${npcCard}).`;
+        this.playSfx('impact', 0.28, 1.1);
+        if (match.hand.length === 0) match.finished = true;
+        this.renderGwent();
+    }
+
+    renderGwent ()
+    {
+        // Rebuild this tiny panel after a card is played; it only changes three times.
+        this.gwentObjects?.forEach((object) => object.destroy());
+        this.gwentObjects = [];
+
+        const addPanelObject = (object) => {
+            object.setScrollFactor(0).setDepth(3500);
+            this.gwentObjects.push(object);
+            return object;
+        };
+        addPanelObject(this.add.rectangle(512, 384, 720, 470, 0x171916, 0.98).setStrokeStyle(2, 0x9a7946));
+        addPanelObject(this.add.text(512, 195, 'GWENT AT THE CROSSROADS', { fontFamily: 'monospace', fontSize: '21px', color: COLORS.gold, letterSpacing: 2 }).setOrigin(0.5));
+        addPanelObject(this.add.text(512, 235, `ROUND ${Math.min(this.gwent.round + 1, 3)} / 3     YOU ${this.gwent.wins}  —  ${this.gwent.losses} CARD SHARP`, { fontFamily: 'monospace', fontSize: '12px', color: '#c6bda8' }).setOrigin(0.5));
+        addPanelObject(this.add.text(512, 276, this.gwent.lastRound, { fontFamily: 'monospace', fontSize: '11px', color: '#d9c99f' }).setOrigin(0.5));
+
+        if (this.gwent.finished)
+        {
+            const result = this.gwent.wins > this.gwent.losses
+                ? 'YOU WIN — THE CARD SHARP SLIDES YOU A FEW COINS.'
+                : this.gwent.wins < this.gwent.losses
+                    ? 'YOU LOSE — THE CARD SHARP COLLECTS THE STAKES.'
+                    : 'A DRAW — THE NEXT ROUND WILL SETTLE IT.';
+            addPanelObject(this.add.text(512, 380, result, { fontFamily: 'monospace', fontSize: '12px', color: '#e8d49f', align: 'center', wordWrap: { width: 580 } }).setOrigin(0.5));
+            addPanelObject(this.add.text(512, 480, '[R] PLAY AGAIN       [ESC] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '12px', color: '#dfb86e' }).setOrigin(0.5));
+            return;
+        }
+
+        const cardX = [330, 512, 694];
+        this.gwent.hand.forEach((card, index) => {
+            const x = cardX[index];
+            addPanelObject(this.add.rectangle(x, 400, 150, 150, 0x34362f).setStrokeStyle(2, 0x85734f));
+            addPanelObject(this.add.text(x, 348, `[${index + 1}]`, { fontFamily: 'monospace', fontSize: '12px', color: '#dbbd7b' }).setOrigin(0.5));
+            addPanelObject(this.add.text(x, 392, card.name, { fontFamily: 'monospace', fontSize: '11px', color: '#e0dccd', align: 'center', wordWrap: { width: 130 } }).setOrigin(0.5));
+            addPanelObject(this.add.text(x, 438, `POWER ${card.power}`, { fontFamily: 'monospace', fontSize: '12px', color: '#dfb86e' }).setOrigin(0.5));
+        });
+        addPanelObject(this.add.text(512, 525, 'PLAY THE CARD KEYED 1, 2, OR 3. HIGHER POWER WINS THE ROUND.', { fontFamily: 'monospace', fontSize: '10px', color: '#b8b09e' }).setOrigin(0.5));
+        addPanelObject(this.add.text(512, 555, '[ESC] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '10px', color: '#898270' }).setOrigin(0.5));
+    }
+
+    closeGwent ()
+    {
+        this.gwentObjects.forEach((object) => object.destroy());
+        this.gwentObjects = [];
+        this.gwent = null;
+        this.message.setText('The card sharp folds his hand.');
+        this.time.delayedCall(1500, () => { if (!this.ended && !this.gwent) this.message.setText(''); });
     }
 
     updateEnemies (dt, time)
