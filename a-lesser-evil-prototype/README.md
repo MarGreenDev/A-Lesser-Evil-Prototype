@@ -2,6 +2,8 @@
 
 A small, single-scene Phaser 4 top-down prototype set in Blaviken at dusk. Guide Geralt through the village, fight drowned dead and wraiths, then decide whether to lower your sword or draw steel when you meet Renfri.
 
+Original synthesized retro sound effects play for sword swings, hits, enemy attacks and deaths, and the final choice.
+
 ## Play
 
 From this directory, run `npm install` once, then `npm run dev` and open the local address printed by Vite.

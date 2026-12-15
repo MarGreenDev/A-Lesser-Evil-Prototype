@@ -10,6 +10,19 @@ export class Game extends Scene
 {
     constructor () { super('Game'); }
 
+    preload ()
+    {
+        // Load short, locally generated WAVs before create() tries to play them.
+        // Keeping them in Phaser's audio cache lets this.sound handle playback.
+        this.load.audio('sword-swing', 'assets/audio/sword-swing.wav');
+        this.load.audio('impact', 'assets/audio/impact.wav');
+        this.load.audio('creature-lunge', 'assets/audio/creature-lunge.wav');
+        this.load.audio('wraith-bolt', 'assets/audio/wraith-bolt.wav');
+        this.load.audio('monster-fall', 'assets/audio/monster-fall.wav');
+        this.load.audio('geralt-hit', 'assets/audio/geralt-hit.wav');
+        this.load.audio('choice', 'assets/audio/choice.wav');
+    }
+
     // Phaser calls create() once the Scene has finished loading. This is the
     // setup point for this prototype: initialize state, build the display,
     // connect input, then configure the Camera that renders the Scene.
@@ -292,6 +305,13 @@ export class Game extends Scene
         });
     }
 
+    playSfx (key, volume = 0.45, rate = 1)
+    {
+        // Sound Manager plays a one-shot and cleans it up when it finishes.
+        // Phaser unlocks browser audio after the intro's first key press.
+        this.sound.play(key, { volume, rate });
+    }
+
     update (time, delta)
     {
         // Phaser calls update every frame. delta is elapsed milliseconds;
@@ -354,6 +374,7 @@ export class Game extends Scene
         // The sword flash is a temporary Rectangle Game Object. Damage uses
         // distance plus a facing check, so attacks only hit in front of Geralt.
         const p = this.player; p.attack = 0.48;
+        this.playSfx('sword-swing', 0.38, PhaserMath.FloatBetween(0.94, 1.08));
         const blade = this.add.rectangle(p.x + p.facing.x * 23, p.y + p.facing.y * 23, 36, 4, 0xd7d1bb).setRotation(Math.atan2(p.facing.y, p.facing.x)).setDepth(p.y + 40);
         this.tweens.add({ targets: blade, alpha: 0, duration: 130, onComplete: () => blade.destroy() });
         for (const enemy of [...this.enemies])
@@ -363,6 +384,7 @@ export class Game extends Scene
             const facingDot = dist ? (vx * p.facing.x + vy * p.facing.y) / dist : 1;
             if (dist < 66 && facingDot > -0.15)
             {
+                this.playSfx('impact', 0.42, PhaserMath.FloatBetween(0.9, 1.12));
                 enemy.hp -= 1;
                 enemy.view.setAlpha(0.35);
                 this.time.delayedCall(100, () => enemy.view?.setAlpha(1));
@@ -396,7 +418,11 @@ export class Game extends Scene
                 {
                     e.attack = e.type === 'wraith' ? 1.7 : 1.15;
                     if (e.type === 'wraith' && dist > 55) this.enemyBolt(e);
-                    else this.hurtPlayer();
+                    else
+                    {
+                        this.playSfx('creature-lunge', 0.34, PhaserMath.FloatBetween(0.9, 1.1));
+                        this.hurtPlayer();
+                    }
                 }
             }
             else { e.phase += dt; e.x += Math.sin(e.phase) * 5 * dt; }
@@ -410,6 +436,7 @@ export class Game extends Scene
     {
         // A Tween moves this projectile to the player's position over time;
         // its completion callback decides whether it landed a hit.
+        this.playSfx('wraith-bolt', 0.34, PhaserMath.FloatBetween(0.94, 1.08));
         const bolt = this.add.rectangle(e.x, e.y, 9, 9, 0x91a1bb).setDepth(e.y + 5);
         this.tweens.add({ targets: bolt, x: this.player.x, y: this.player.y, duration: 520, onComplete: () => {
             if (PhaserMath.Distance.Between(bolt.x, bolt.y, this.player.x, this.player.y) < 32) this.hurtPlayer();
@@ -422,6 +449,7 @@ export class Game extends Scene
         // Invulnerability time prevents a single enemy overlap from draining
         // every heart. Camera shake is a built-in Camera effect.
         if (this.player.invuln > 0) return;
+        this.playSfx('geralt-hit', 0.5, PhaserMath.FloatBetween(0.9, 1.05));
         this.player.hp -= 1; this.player.invuln = 0.9;
         this.geralt.setAlpha(0.35);
         this.time.delayedCall(130, () => this.geralt.setAlpha(1));
@@ -436,6 +464,7 @@ export class Game extends Scene
         // destroy its visuals so Phaser stops drawing them.
         this.enemies = this.enemies.filter((e) => e !== enemy);
         enemy.view.destroy(); enemy.bar.destroy(); enemy.barBack.destroy();
+        this.playSfx('monster-fall', 0.44, PhaserMath.FloatBetween(0.9, 1.12));
         this.kills++;
         this.message.setText(enemy.type === 'drowner' ? 'The drowned dead return to the mud.' : 'The shade unravels in the dusk.');
         this.time.delayedCall(1500, () => { if (!this.choice && !this.ended) this.message.setText(''); });
@@ -446,6 +475,7 @@ export class Game extends Scene
         // The story prompt is screen-space UI, so it remains centered as the
         // Camera follows Geralt. Keys 1 and 2 choose the two outcomes.
         this.choice = true;
+        this.playSfx('choice', 0.55);
         this.panel = this.add.rectangle(512, 380, 670, 260, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
         this.choiceTitle = this.add.text(512, 302, 'THE LESSER EVIL', { fontFamily: 'monospace', fontSize: '22px', color: COLORS.gold, letterSpacing: 3 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
         this.choiceBody = this.add.text(512, 365, 'Renfri: “He says I am a monster. The town believes him.\nWill you let him hide behind his tower?”\n\nA witcher’s work is choosing which blood to leave on the snow.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 8 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
@@ -455,6 +485,7 @@ export class Game extends Scene
     finishChoice (choice)
     {
         this.choice = false; this.ended = true; this.choiceResult = choice;
+        this.playSfx('choice', choice === 'spare' ? 0.4 : 0.62, choice === 'spare' ? 0.9 : 0.72);
         [this.panel, this.choiceTitle, this.choiceBody, this.choiceOptions].forEach((o) => o.destroy());
         this.panel = this.add.rectangle(512, 382, 600, 240, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
         this.introTitle = this.add.text(512, 320, choice === 'spare' ? 'THE WITCHER WALKS AWAY' : 'A BLOODY DAWN', { fontFamily: 'monospace', fontSize: '21px', color: COLORS.gold, letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
