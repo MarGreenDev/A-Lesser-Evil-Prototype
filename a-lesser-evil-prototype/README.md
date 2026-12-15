@@ -10,6 +10,7 @@ From this directory, run `npm install` once, then `npm run dev` and open the loc
 
 - **WASD / arrow keys:** move
 - **Space:** swing the sword
+- **Q:** cast Igni (fire burst; recharges in 4 seconds)
 - **E:** speak to Renfri after clearing the road
 - **1 / 2:** choose at the ending
 - **R:** restart after an ending

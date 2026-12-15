@@ -21,6 +21,7 @@ export class Game extends Scene
         this.load.audio('monster-fall', 'assets/audio/monster-fall.wav');
         this.load.audio('geralt-hit', 'assets/audio/geralt-hit.wav');
         this.load.audio('choice', 'assets/audio/choice.wav');
+        this.load.audio('igni', 'assets/audio/igni.wav');
     }
 
     // Phaser calls create() once the Scene has finished loading. This is the
@@ -28,7 +29,7 @@ export class Game extends Scene
     // connect input, then configure the Camera that renders the Scene.
     create ()
     {
-        this.player = { x: 510, y: 635, speed: 190, hp: 5, maxHp: 5, facing: { x: 1, y: 0 }, attack: 0, invuln: 0 };
+        this.player = { x: 510, y: 635, speed: 190, hp: 5, maxHp: 5, facing: { x: 1, y: 0 }, attack: 0, invuln: 0, igniCooldown: 0 };
         this.enemies = [];
         this.kills = 0;
         this.ended = false;
@@ -43,7 +44,7 @@ export class Game extends Scene
         this.makeHud();
 
         // addKeys creates Key objects we can query each frame in update().
-        this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,R');
+        this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,Q,E,ONE,TWO,R');
 
         // Bounds keep the Camera inside the map. startFollow tracks Geralt;
         // the two 0.09 values smooth the camera's movement (horizontal, vertical).
@@ -278,12 +279,13 @@ export class Game extends Scene
     {
         // Scroll factor 0 pins these Game Objects to the viewport while the
         // Camera scrolls through the larger world. Depth puts HUD above the map.
-        this.hudBg = this.add.rectangle(18, 18, 390, 79, 0x151816, 0.94).setOrigin(0).setScrollFactor(0).setDepth(2000).setStrokeStyle(2, 0x776747);
+        this.hudBg = this.add.rectangle(18, 18, 390, 112, 0x151816, 0.94).setOrigin(0).setScrollFactor(0).setDepth(2000).setStrokeStyle(2, 0x776747);
         this.title = this.add.text(34, 29, 'THE LESSER EVIL', { fontFamily: 'monospace', fontSize: '15px', color: COLORS.gold, letterSpacing: 2 }).setScrollFactor(0).setDepth(2001);
         this.healthText = this.add.text(34, 54, 'VITALITY', { fontFamily: 'monospace', fontSize: '10px', color: '#c7bca2' }).setScrollFactor(0).setDepth(2001);
         this.hearts = this.add.text(120, 50, '♥ ♥ ♥ ♥ ♥', { fontFamily: 'monospace', fontSize: '16px', color: '#bd5948' }).setScrollFactor(0).setDepth(2001);
         this.goal = this.add.text(34, 77, 'CLEAR THE ROAD  ·  FIND THE OLD TOWER', { fontFamily: 'monospace', fontSize: '9px', color: '#a9a28d' }).setScrollFactor(0).setDepth(2001);
-        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nE  SPEAK', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
+        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nQ  IGNI\nE  SPEAK', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
+        this.igniStatus = this.add.text(34, 101, 'Q  IGNI  READY', { fontFamily: 'monospace', fontSize: '10px', color: '#e7a14f' }).setScrollFactor(0).setDepth(2001);
         this.message = this.add.text(512, 718, '', { fontFamily: 'monospace', fontSize: '13px', color: '#f0d99c', align: 'center', backgroundColor: '#181a17dd', padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(2002);
         this.objective = this.add.text(1008, 738, 'BLAVIKEN  ·  DUSK', { fontFamily: 'monospace', fontSize: '10px', color: '#b9aa89' }).setOrigin(1).setScrollFactor(0).setDepth(2001);
     }
@@ -320,6 +322,7 @@ export class Game extends Scene
         const dt = Math.min(delta / 1000, 0.04);
         const p = this.player;
         p.attack = Math.max(0, p.attack - dt); p.invuln = Math.max(0, p.invuln - dt);
+        p.igniCooldown = Math.max(0, p.igniCooldown - dt);
 
         // Opposing keys cancel each other. Normalize the vector so diagonal
         // movement is not faster than horizontal or vertical movement.
@@ -342,7 +345,10 @@ export class Game extends Scene
         // JustDown fires once when a key changes from up to down. Use it for
         // actions; isDown above is better for continuous movement.
         if (Input.Keyboard.JustDown(this.keys.SPACE) && p.attack <= 0) this.swing();
+        if (Input.Keyboard.JustDown(this.keys.Q) && p.igniCooldown <= 0) this.castIgni();
         this.updateEnemies(dt, time);
+        this.igniStatus.setText(p.igniCooldown <= 0 ? 'Q  IGNI  READY' : `Q  IGNI  ${p.igniCooldown.toFixed(1)}s`);
+        this.igniStatus.setColor(p.igniCooldown <= 0 ? '#e7a14f' : '#817968');
         this.hearts.setText(Array.from({ length: p.maxHp }, (_, i) => i < p.hp ? '♥' : '·').join(' '));
         this.goal.setText(`${this.enemies.length ? `THREATS REMAINING: ${this.enemies.length}` : 'THE ROAD IS QUIET'}  ·  FIND RENFRI`);
         this.renfri.setDepth(this.renfri.y + 20);
@@ -393,6 +399,67 @@ export class Game extends Scene
         }
     }
 
+    castIgni ()
+    {
+        const p = this.player;
+        p.igniCooldown = 4;
+        this.playSfx('igni', 0.48, PhaserMath.FloatBetween(0.94, 1.06));
+
+        // Expanding circles and outward sparks make a short, readable fire burst.
+        // They are normal Phaser Shapes, so no external particles or textures are needed.
+        const outerFlare = this.add.circle(p.x, p.y, 42, 0xf06c28, 0.48).setDepth(p.y + 44).setScale(0.2);
+        const innerFlare = this.add.circle(p.x, p.y, 23, 0xffd16a, 0.82).setDepth(p.y + 45).setScale(0.2);
+        [outerFlare, innerFlare].forEach((flare) => {
+            this.tweens.add({
+                targets: flare,
+                scale: 3.1,
+                alpha: 0,
+                duration: 300,
+                ease: 'Cubic.easeOut',
+                onComplete: () => flare.destroy()
+            });
+        });
+
+        for (let i = 0; i < 12; i++)
+        {
+            const angle = (i / 12) * Math.PI * 2 + PhaserMath.FloatBetween(-0.15, 0.15);
+            const distance = PhaserMath.Between(75, 135);
+            const spark = this.add.rectangle(p.x, p.y, PhaserMath.Between(4, 8), PhaserMath.Between(4, 9), i % 2 ? 0xffb33e : 0xffe18a)
+                .setDepth(p.y + 46)
+                .setRotation(angle);
+            this.tweens.add({
+                targets: spark,
+                x: p.x + Math.cos(angle) * distance,
+                y: p.y + Math.sin(angle) * distance,
+                alpha: 0,
+                scale: 0.2,
+                duration: PhaserMath.Between(240, 420),
+                ease: 'Cubic.easeOut',
+                onComplete: () => spark.destroy()
+            });
+        }
+
+        // Igni catches nearby enemies: the first damage lands now, then the
+        // burn deals one more point after a short delay.
+        for (const enemy of [...this.enemies])
+        {
+            if (PhaserMath.Distance.Between(p.x, p.y, enemy.x, enemy.y) > 132) continue;
+
+            enemy.hp -= 1;
+            this.playSfx('impact', 0.3, PhaserMath.FloatBetween(0.82, 0.98));
+            if (enemy.hp <= 0)
+            {
+                this.killEnemy(enemy);
+                continue;
+            }
+
+            enemy.burning = 0.85;
+            enemy.burnTick = 0.38;
+            enemy.flame = this.add.circle(enemy.x, enemy.y - 17, 7, 0xffa33b, 0.9).setDepth(enemy.y + 40);
+            this.tweens.add({ targets: enemy.flame, scale: 1.45, alpha: 0.45, duration: 130, yoyo: true, repeat: -1 });
+        }
+    }
+
     updateEnemies (dt, time)
     {
         // A lightweight enemy AI: approach within range, then use a cooldown
@@ -400,6 +467,29 @@ export class Game extends Scene
         const p = this.player;
         for (const e of [...this.enemies])
         {
+            // Burning is stored on the enemy, so the effect follows it even
+            // while it moves. The delayed tick gives the fire burst a little impact.
+            if (e.burning > 0)
+            {
+                e.burning = Math.max(0, e.burning - dt);
+                e.burnTick -= dt;
+                if (e.burnTick <= 0)
+                {
+                    e.burnTick = Infinity;
+                    e.hp -= 1;
+                    if (e.hp <= 0)
+                    {
+                        this.killEnemy(e);
+                        continue;
+                    }
+                }
+                if (e.burning === 0 && e.flame)
+                {
+                    e.flame.destroy();
+                    e.flame = null;
+                }
+            }
+
             e.attack = Math.max(0, e.attack - dt);
             const dx = p.x - e.x, dy = p.y - e.y, dist = Math.hypot(dx, dy) || 1;
             if (dist < 320)
@@ -427,6 +517,7 @@ export class Game extends Scene
             }
             else { e.phase += dt; e.x += Math.sin(e.phase) * 5 * dt; }
             e.view.setPosition(e.x, e.y).setDepth(e.y + 20);
+            if (e.flame) e.flame.setPosition(e.x, e.y - 17).setDepth(e.y + 40);
             e.bar.setPosition(e.x, e.y - 24).setSize(28 * e.hp / e.maxHp, 4).setDepth(e.y + 30);
             e.barBack.setPosition(e.x, e.y - 24).setDepth(e.y + 29);
         }
@@ -464,6 +555,7 @@ export class Game extends Scene
         // destroy its visuals so Phaser stops drawing them.
         this.enemies = this.enemies.filter((e) => e !== enemy);
         enemy.view.destroy(); enemy.bar.destroy(); enemy.barBack.destroy();
+        if (enemy.flame) enemy.flame.destroy();
         this.playSfx('monster-fall', 0.44, PhaserMath.FloatBetween(0.9, 1.12));
         this.kills++;
         this.message.setText(enemy.type === 'drowner' ? 'The drowned dead return to the mud.' : 'The shade unravels in the dusk.');
