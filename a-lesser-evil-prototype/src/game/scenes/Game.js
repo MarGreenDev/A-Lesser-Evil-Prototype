@@ -1,30 +1,429 @@
-import { Scene } from 'phaser';
+import { Scene, Input, Math as PhaserMath } from 'phaser';
+
+const WORLD = { width: 1728, height: 1280 };
+const COLORS = {
+    ink: 0x171b1b, outline: 0x242522, grass: 0x39463b, grassLight: 0x475343,
+    path: 0x78694e, pathLight: 0x8b7959, gold: '#e9c77a', pale: '#e8dfc7'
+};
 
 export class Game extends Scene
 {
-    constructor ()
-    {
-        super('Game');
-    }
+    constructor () { super('Game'); }
 
-    preload ()
-    {
-        this.load.setPath('assets');
-        
-        this.load.image('background', 'bg.png');
-        this.load.image('logo', 'logo.png');
-    }
-
+    // Phaser calls create() once the Scene has finished loading. This is the
+    // setup point for this prototype: initialize state, build the display,
+    // connect input, then configure the Camera that renders the Scene.
     create ()
     {
-        
-        this.add.image(512, 384, 'background');
-        this.add.image(512, 350, 'logo').setDepth(100);
-        this.add.text(512, 490, 'Make something fun!\nand share it with us:\nsupport@phaser.io', {
-            fontFamily: 'Arial Black', fontSize: 38, color: '#ffffff',
-            stroke: '#000000', strokeThickness: 8,
-            align: 'center'
-        }).setOrigin(0.5).setDepth(100);
-        
+        this.player = { x: 510, y: 635, speed: 190, hp: 5, maxHp: 5, facing: { x: 1, y: 0 }, attack: 0, invuln: 0 };
+        this.enemies = [];
+        this.kills = 0;
+        this.ended = false;
+        this.choiceOpen = false;
+        this.choice = null;
+        this.obstacles = [];
+        // Keep the game state (positions, health, enemy data) separate from
+        // Phaser's display objects (the things that are actually drawn).
+        this.makeWorld();
+        this.makeActors();
+        this.makeHud();
+
+        // addKeys creates Key objects we can query each frame in update().
+        this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,E,ONE,TWO,R');
+
+        // Bounds keep the Camera inside the map. startFollow tracks Geralt;
+        // the two 0.09 values smooth the camera's movement (horizontal, vertical).
+        this.cameras.main.setBounds(0, 0, WORLD.width, WORLD.height);
+        this.cameras.main.startFollow(this.geralt, true, 0.09, 0.09);
+        this.cameras.main.setRoundPixels(true);
+        this.cameras.main.setZoom(1);
+        this.showIntro();
+    }
+
+    makeWorld ()
+    {
+        // Graphics is useful for drawing many simple shapes as one static
+        // Game Object. These coordinates are world coordinates, not screen pixels.
+        const bg = this.add.graphics().setDepth(-20);
+        bg.fillStyle(COLORS.grass).fillRect(0, 0, WORLD.width, WORLD.height);
+        // Dappled, deliberately blocky ground.
+        for (let y = 16; y < WORLD.height; y += 32)
+        for (let x = 16; x < WORLD.width; x += 32)
+        {
+            const n = (x * 13 + y * 7) % 17;
+            if (n < 4) bg.fillStyle(n === 0 ? 0x526047 : COLORS.grassLight).fillRect(x, y, 3 + n, 3);
+        }
+        // Old road through the village.
+        bg.fillStyle(COLORS.path).fillRect(0, 568, WORLD.width, 132);
+        bg.fillStyle(COLORS.pathLight).fillRect(0, 568, WORLD.width, 5).fillRect(0, 695, WORLD.width, 5);
+        bg.fillStyle(0x65583f).fillRect(0, 627, WORLD.width, 3);
+        // Tower approach and plaza.
+        bg.fillStyle(COLORS.path).fillRect(1280, 390, 180, 400);
+        bg.fillStyle(COLORS.pathLight).fillRect(1280, 390, 5, 400).fillRect(1455, 390, 5, 400);
+        bg.fillStyle(0x92815e).fillRect(1180, 330, 380, 150);
+        bg.fillStyle(0x766746).fillRect(1180, 330, 380, 5).fillRect(1180, 475, 380, 5);
+        // Village houses and market stalls.
+        this.drawHouse(180, 345, 190, 150); this.drawHouse(520, 285, 210, 185);
+        this.drawHouse(870, 350, 190, 145); this.drawHouse(210, 785, 200, 150);
+        this.drawHouse(590, 790, 220, 160); this.drawHouse(960, 795, 180, 145);
+        this.drawStall(460, 604, 84, 55, 0xa44235); this.drawStall(770, 615, 90, 50, 0xc49b50);
+        this.drawStall(1080, 610, 72, 52, 0x7d4a36);
+        this.drawTower(1320, 185);
+        // Trees and stones as landmarks around the playable village.
+        const trees = [[90,230],[410,240],[810,235],[1120,265],[1540,275],[80,825],[470,1015],[870,1030],[1200,945],[1570,820],[1500,1050],[85,1090],[1080,1050],[390,460],[1160,450]];
+        trees.forEach(([x,y]) => this.drawTree(x,y));
+        const stones = [[125,610],[915,610],[610,740],[1015,710],[1205,595],[390,690],[1530,550],[760,530]];
+        stones.forEach(([x,y]) => this.drawStone(x,y));
+        // Blood-dark flecks foreshadow the violence on the road.
+        [[420,644],[970,588],[1125,658],[1230,420]].forEach(([x,y]) => {
+            bg.fillStyle(0x672c2a, 0.8).fillRect(x,y,11,4).fillRect(x+5,y-3,4,10);
+        });
+        this.add.text(1370, 132, 'THE OLD TOWER', { fontFamily: 'monospace', fontSize: '13px', color: '#c4ae7c', letterSpacing: 2 }).setOrigin(0.5).setDepth(2);
+        this.add.text(850, 548, 'BLAVIKEN', { fontFamily: 'monospace', fontSize: '12px', color: '#d1bd8e', letterSpacing: 5 }).setOrigin(0.5).setDepth(2);
+    }
+
+    drawHouse (x, y, w, h)
+    {
+        // These rectangles are also used by canStand() as simple collision
+        // boxes. Keeping art and collision coordinates together makes layouts easier to edit.
+        this.obstacles.push({ x: x - 5, y: y + 38, w: w + 10, h: h - 48 });
+        // A single Graphics object can hold many fillRect drawing commands.
+        const g = this.add.graphics().setDepth(y + h);
+        g.fillStyle(0x292a25).fillRect(x - 9, y + h - 13, w + 18, 19);
+        g.fillStyle(0x766447).fillRect(x, y + 34, w, h - 34);
+        g.fillStyle(0x564633).fillRect(x + 13, y + 50, w - 26, h - 66);
+        g.fillStyle(0x40372c).fillRect(x - 14, y + 25, w + 28, 17);
+        g.fillStyle(0x795044).fillRect(x - 20, y - 10, w / 2 + 20, 43);
+        g.fillStyle(0x694238).fillRect(x + w / 2, y - 10, w / 2 + 20, 43);
+        g.fillStyle(0xa17a53).fillRect(x + w / 2 - 3, y - 14, 6, 48);
+        g.fillStyle(0x312c25).fillRect(x + w * 0.43, y + h - 74, 31, 57);
+        g.fillStyle(0xb3945c).fillRect(x + w * 0.43 + 22, y + h - 44, 4, 4);
+        g.fillStyle(0x9b8054).fillRect(x + 24, y + 75, 35, 29).fillRect(x + w - 59, y + 75, 35, 29);
+        g.fillStyle(0x45473c).fillRect(x + 29, y + 80, 25, 19).fillRect(x + w - 54, y + 80, 25, 19);
+    }
+
+    drawStall (x, y, w, h, cloth)
+    {
+        const g = this.add.graphics().setDepth(y + 20);
+        g.fillStyle(0x282925).fillRect(x - 4, y + h - 5, w + 8, 10);
+        g.fillStyle(0x594a35).fillRect(x + 6, y + 22, 5, h - 18).fillRect(x + w - 11, y + 22, 5, h - 18);
+        g.fillStyle(cloth).fillRect(x, y, w, 26);
+        g.fillStyle(0xe0c37e).fillRect(x + 12, y, 7, 26).fillRect(x + 39, y, 7, 26).fillRect(x + 66, y, 7, 26);
+        g.fillStyle(0x8a6c45).fillRect(x + 4, y + 35, w - 8, 7);
+    }
+
+    drawTree (x, y)
+    {
+        this.obstacles.push({ x: x - 13, y: y - 2, w: 26, h: 22 });
+        const g = this.add.graphics().setDepth(y + 12);
+        g.fillStyle(0x282a25).fillRect(x - 19, y + 2, 42, 16);
+        g.fillStyle(0x55452f).fillRect(x - 5, y - 8, 11, 27);
+        g.fillStyle(0x28382e).fillRect(x - 23, y - 37, 45, 37);
+        g.fillStyle(0x344637).fillRect(x - 31, y - 24, 61, 23);
+        g.fillStyle(0x526047).fillRect(x - 13, y - 32, 12, 6).fillRect(x + 7, y - 17, 7, 5);
+    }
+
+    drawStone (x, y)
+    {
+        const g = this.add.graphics().setDepth(y + 5);
+        g.fillStyle(0x292c28).fillRect(x - 14, y + 7, 30, 8);
+        g.fillStyle(0x666556).fillRect(x - 12, y, 25, 12);
+        g.fillStyle(0x827d68).fillRect(x - 7, y + 1, 8, 3);
+    }
+
+    drawTower (x, y)
+    {
+        this.obstacles.push({ x: x - 4, y: y + 20, w: 112, h: 120 });
+        const g = this.add.graphics().setDepth(y + 160);
+        g.fillStyle(0x272925).fillRect(x - 23, y + 125, 150, 21);
+        g.fillStyle(0x77705e).fillRect(x, y + 17, 104, 132);
+        g.fillStyle(0x625e51).fillRect(x + 12, y + 31, 80, 104);
+        g.fillStyle(0x817966).fillRect(x - 11, y + 10, 126, 16);
+        g.fillStyle(0x514b40).fillRect(x - 8, y - 8, 15, 23).fillRect(x + 24, y - 8, 15, 23).fillRect(x + 56, y - 8, 15, 23).fillRect(x + 89, y - 8, 15, 23);
+        g.fillStyle(0x2a2926).fillRect(x + 39, y + 92, 26, 43);
+        g.fillStyle(0x9f4b39).fillRect(x + 18, y + 49, 18, 25).fillRect(x + 70, y + 49, 18, 25);
+        g.fillStyle(0x3e3730).fillRect(x + 22, y + 53, 10, 18).fillRect(x + 74, y + 53, 10, 18);
+    }
+
+    makeActors ()
+    {
+        // A Container groups the pixel shapes into one movable actor. The
+        // shapes inside it use local coordinates around (0, 0).
+        this.geralt = this.add.container(this.player.x, this.player.y).setDepth(this.player.y + 20);
+        const g = this.add.graphics();
+        g.fillStyle(0x171a18).fillRect(-13, 9, 26, 8);
+        g.fillStyle(0x3c4441).fillRect(-9, -10, 18, 22);
+        g.fillStyle(0xb9b5a5).fillRect(-7, -19, 14, 13);
+        g.fillStyle(0xddd4bd).fillRect(-6, -20, 12, 5);
+        g.fillStyle(0xc9a654).fillRect(-10, -5, 20, 4);
+        g.fillStyle(0x292b29).fillRect(-8, -14, 16, 3);
+        g.fillStyle(0xded7c6).fillRect(9, -10, 3, 29);
+        g.fillStyle(0x8e835f).fillRect(8, 14, 5, 3);
+        g.fillStyle(0x333532).fillRect(-10, 11, 7, 5).fillRect(3, 11, 7, 5);
+        this.geralt.add(g);
+        this.shadow = this.add.ellipse(this.player.x, this.player.y + 13, 27, 9, 0x111410, 0.44).setDepth(this.player.y + 1);
+        this.spawnEnemy('drowner', 770, 625);
+        this.spawnEnemy('drowner', 1040, 645);
+        this.spawnEnemy('wraith', 1180, 425);
+        this.spawnEnemy('wraith', 1435, 535);
+        this.spawnEnemy('drowner', 1345, 735);
+        this.renfri = this.makePerson(1365, 390, 0x7f3531, 0xd5ad79);
+        this.renfri.label = this.add.text(1365, 356, 'RENFRI', { fontFamily: 'monospace', fontSize: '11px', color: '#dfc99c', backgroundColor: '#29251e', padding: { x: 4, y: 2 } }).setOrigin(0.5).setDepth(1500);
+    }
+
+    makePerson (x, y, clothes, skin)
+    {
+        const c = this.add.container(x, y).setDepth(y + 20);
+        const g = this.add.graphics();
+        g.fillStyle(0x171a18).fillRect(-13, 9, 26, 8);
+        g.fillStyle(clothes).fillRect(-9, -10, 18, 22);
+        g.fillStyle(skin).fillRect(-6, -19, 12, 12);
+        g.fillStyle(0x342c28).fillRect(-7, -21, 14, 5);
+        c.add(g); return c;
+    }
+
+    spawnEnemy (type, x, y)
+    {
+        // Each enemy has plain JS data for its behavior and Phaser objects
+        // for its appearance and health bar. This keeps update logic readable.
+        const c = this.add.container(x, y).setDepth(y + 20);
+        const g = this.add.graphics();
+        if (type === 'drowner')
+        {
+            g.fillStyle(0x1d2826).fillRect(-14, 9, 28, 8);
+            g.fillStyle(0x50665a).fillRect(-11, -7, 22, 19);
+            g.fillStyle(0x738472).fillRect(-7, -14, 14, 10);
+            g.fillStyle(0x1b201d).fillRect(-8, -12, 4, 3).fillRect(4, -12, 4, 3);
+            g.fillStyle(0x8a4637).fillRect(-14, 2, 6, 4).fillRect(8, 2, 6, 4);
+        }
+        else
+        {
+            g.fillStyle(0x25263a).fillRect(-15, 4, 30, 15);
+            g.fillStyle(0x707891).fillRect(-10, -13, 20, 24);
+            g.fillStyle(0x9ca7ad).fillRect(-6, -18, 12, 10);
+            g.fillStyle(0xc2b978).fillRect(-5, -14, 3, 3).fillRect(3, -14, 3, 3);
+            g.fillStyle(0x424b68).fillRect(-18, -5, 8, 17).fillRect(10, -5, 8, 17);
+        }
+        c.add(g);
+        const hp = type === 'drowner' ? 2 : 2;
+        this.enemies.push({ type, x, y, hp, maxHp: hp, speed: type === 'drowner' ? 58 : 40, attack: 0, phase: Math.random() * 6 });
+        this.enemies[this.enemies.length - 1].view = c;
+        this.enemies[this.enemies.length - 1].bar = this.add.rectangle(x, y - 24, 28, 4, 0x6a2826).setDepth(y + 30);
+        this.enemies[this.enemies.length - 1].barBack = this.add.rectangle(x, y - 24, 32, 6, 0x201e1a).setDepth(y + 29);
+    }
+
+    makeHud ()
+    {
+        // Scroll factor 0 pins these Game Objects to the viewport while the
+        // Camera scrolls through the larger world. Depth puts HUD above the map.
+        this.hudBg = this.add.rectangle(18, 18, 390, 79, 0x151816, 0.94).setOrigin(0).setScrollFactor(0).setDepth(2000).setStrokeStyle(2, 0x776747);
+        this.title = this.add.text(34, 29, 'THE LESSER EVIL', { fontFamily: 'monospace', fontSize: '15px', color: COLORS.gold, letterSpacing: 2 }).setScrollFactor(0).setDepth(2001);
+        this.healthText = this.add.text(34, 54, 'VITALITY', { fontFamily: 'monospace', fontSize: '10px', color: '#c7bca2' }).setScrollFactor(0).setDepth(2001);
+        this.hearts = this.add.text(120, 50, '♥ ♥ ♥ ♥ ♥', { fontFamily: 'monospace', fontSize: '16px', color: '#bd5948' }).setScrollFactor(0).setDepth(2001);
+        this.goal = this.add.text(34, 77, 'CLEAR THE ROAD  ·  FIND THE OLD TOWER', { fontFamily: 'monospace', fontSize: '9px', color: '#a9a28d' }).setScrollFactor(0).setDepth(2001);
+        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nE  SPEAK', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
+        this.message = this.add.text(512, 718, '', { fontFamily: 'monospace', fontSize: '13px', color: '#f0d99c', align: 'center', backgroundColor: '#181a17dd', padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(2002);
+        this.objective = this.add.text(1008, 738, 'BLAVIKEN  ·  DUSK', { fontFamily: 'monospace', fontSize: '10px', color: '#b9aa89' }).setOrigin(1).setScrollFactor(0).setDepth(2001);
+    }
+
+    showIntro ()
+    {
+        // The intro is another set of screen-pinned Game Objects. A one-time
+        // keyboard event removes it and enables the gameplay update loop.
+        this.panel = this.add.rectangle(512, 382, 620, 250, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
+        this.introTitle = this.add.text(512, 310, 'A LESSER EVIL', { fontFamily: 'monospace', fontSize: '27px', color: COLORS.gold, letterSpacing: 5 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introBody = this.add.text(512, 382, 'Blaviken is caught between a sorcerer and a band of outcasts.\nThe road is crawling with drowned dead and restless shades.\n\nClear a path to the tower. Then choose what a witcher should do.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introHint = this.add.text(512, 472, 'PRESS ANY KEY TO BEGIN', { fontFamily: 'monospace', fontSize: '12px', color: '#d9af67', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.started = false;
+        this.input.keyboard.once(Input.Keyboard.Events.ANY_KEY_DOWN, () => {
+            this.started = true;
+            [this.panel, this.introTitle, this.introBody, this.introHint].forEach((o) => o.destroy());
+            this.message.setText('The road is yours, witcher.').setAlpha(1);
+            this.time.delayedCall(2300, () => this.message.setText(''));
+        });
+    }
+
+    update (time, delta)
+    {
+        // Phaser calls update every frame. delta is elapsed milliseconds;
+        // convert to seconds so movement speeds are expressed as pixels/second.
+        if (!this.started || this.ended) return;
+        const dt = Math.min(delta / 1000, 0.04);
+        const p = this.player;
+        p.attack = Math.max(0, p.attack - dt); p.invuln = Math.max(0, p.invuln - dt);
+
+        // Opposing keys cancel each other. Normalize the vector so diagonal
+        // movement is not faster than horizontal or vertical movement.
+        let dx = Number(this.keys.D.isDown || this.keys.RIGHT.isDown) - Number(this.keys.A.isDown || this.keys.LEFT.isDown);
+        let dy = Number(this.keys.S.isDown || this.keys.DOWN.isDown) - Number(this.keys.W.isDown || this.keys.UP.isDown);
+        if (dx || dy)
+        {
+            const len = Math.hypot(dx, dy); dx /= len; dy /= len;
+            const nextX = PhaserMath.Clamp(p.x + dx * p.speed * dt, 28, WORLD.width - 28);
+            const nextY = PhaserMath.Clamp(p.y + dy * p.speed * dt, 28, WORLD.height - 28);
+            // Test each axis separately: when a wall blocks one direction,
+            // the other axis can still move, which lets Geralt slide along it.
+            if (this.canStand(nextX, p.y)) p.x = nextX;
+            if (this.canStand(p.x, nextY)) p.y = nextY;
+            p.facing = { x: dx, y: dy };
+        }
+        this.geralt.setPosition(p.x, p.y).setDepth(p.y + 20);
+        this.shadow.setPosition(p.x, p.y + 13).setDepth(p.y + 1);
+        this.geralt.rotation = dx < 0 ? Math.PI : 0;
+        // JustDown fires once when a key changes from up to down. Use it for
+        // actions; isDown above is better for continuous movement.
+        if (Input.Keyboard.JustDown(this.keys.SPACE) && p.attack <= 0) this.swing();
+        this.updateEnemies(dt, time);
+        this.hearts.setText(Array.from({ length: p.maxHp }, (_, i) => i < p.hp ? '♥' : '·').join(' '));
+        this.goal.setText(`${this.enemies.length ? `THREATS REMAINING: ${this.enemies.length}` : 'THE ROAD IS QUIET'}  ·  FIND RENFRI`);
+        this.renfri.setDepth(this.renfri.y + 20);
+        this.renfri.label.setPosition(this.renfri.x, this.renfri.y - 34);
+        const nearRenfri = PhaserMath.Distance.Between(p.x, p.y, this.renfri.x, this.renfri.y) < 70;
+        if (!this.choice && nearRenfri && this.enemies.length === 0)
+        {
+            this.message.setText('Press E to face Renfri');
+            if (Input.Keyboard.JustDown(this.keys.E)) this.openChoice();
+        }
+        else if (!this.choice && this.message.text === 'Press E to face Renfri' && (!nearRenfri || this.enemies.length)) this.message.setText('');
+        if (this.choice)
+        {
+            if (Input.Keyboard.JustDown(this.keys.ONE)) this.finishChoice('spare');
+            if (Input.Keyboard.JustDown(this.keys.TWO)) this.finishChoice('strike');
+        }
+        if (p.hp <= 0) this.gameOver();
+    }
+
+    canStand (x, y)
+    {
+        // The player is represented for collision purposes by a small box
+        // around their feet. This avoids Phaser Physics setup for a tiny demo.
+        return !this.obstacles.some((r) => x + 7 > r.x && x - 7 < r.x + r.w && y + 5 > r.y && y - 5 < r.y + r.h);
+    }
+
+    swing ()
+    {
+        // The sword flash is a temporary Rectangle Game Object. Damage uses
+        // distance plus a facing check, so attacks only hit in front of Geralt.
+        const p = this.player; p.attack = 0.48;
+        const blade = this.add.rectangle(p.x + p.facing.x * 23, p.y + p.facing.y * 23, 36, 4, 0xd7d1bb).setRotation(Math.atan2(p.facing.y, p.facing.x)).setDepth(p.y + 40);
+        this.tweens.add({ targets: blade, alpha: 0, duration: 130, onComplete: () => blade.destroy() });
+        for (const enemy of [...this.enemies])
+        {
+            const vx = enemy.x - p.x, vy = enemy.y - p.y;
+            const dist = Math.hypot(vx, vy);
+            const facingDot = dist ? (vx * p.facing.x + vy * p.facing.y) / dist : 1;
+            if (dist < 66 && facingDot > -0.15)
+            {
+                enemy.hp -= 1;
+                enemy.view.setAlpha(0.35);
+                this.time.delayedCall(100, () => enemy.view?.setAlpha(1));
+                if (enemy.hp <= 0) this.killEnemy(enemy);
+            }
+        }
+    }
+
+    updateEnemies (dt, time)
+    {
+        // A lightweight enemy AI: approach within range, then use a cooldown
+        // before attacking. Wraiths keep their distance and fire a moving bolt.
+        const p = this.player;
+        for (const e of [...this.enemies])
+        {
+            e.attack = Math.max(0, e.attack - dt);
+            const dx = p.x - e.x, dy = p.y - e.y, dist = Math.hypot(dx, dy) || 1;
+            if (dist < 320)
+            {
+                if (e.type === 'wraith' && dist < 160)
+                {
+                    e.x -= dx / dist * e.speed * dt * 0.75;
+                    e.y -= dy / dist * e.speed * dt * 0.75;
+                }
+                else if (dist > 34)
+                {
+                    e.x += dx / dist * e.speed * dt;
+                    e.y += dy / dist * e.speed * dt;
+                }
+                if (dist < (e.type === 'wraith' ? 230 : 38) && e.attack <= 0)
+                {
+                    e.attack = e.type === 'wraith' ? 1.7 : 1.15;
+                    if (e.type === 'wraith' && dist > 55) this.enemyBolt(e);
+                    else this.hurtPlayer();
+                }
+            }
+            else { e.phase += dt; e.x += Math.sin(e.phase) * 5 * dt; }
+            e.view.setPosition(e.x, e.y).setDepth(e.y + 20);
+            e.bar.setPosition(e.x, e.y - 24).setSize(28 * e.hp / e.maxHp, 4).setDepth(e.y + 30);
+            e.barBack.setPosition(e.x, e.y - 24).setDepth(e.y + 29);
+        }
+    }
+
+    enemyBolt (e)
+    {
+        // A Tween moves this projectile to the player's position over time;
+        // its completion callback decides whether it landed a hit.
+        const bolt = this.add.rectangle(e.x, e.y, 9, 9, 0x91a1bb).setDepth(e.y + 5);
+        this.tweens.add({ targets: bolt, x: this.player.x, y: this.player.y, duration: 520, onComplete: () => {
+            if (PhaserMath.Distance.Between(bolt.x, bolt.y, this.player.x, this.player.y) < 32) this.hurtPlayer();
+            bolt.destroy();
+        } });
+    }
+
+    hurtPlayer ()
+    {
+        // Invulnerability time prevents a single enemy overlap from draining
+        // every heart. Camera shake is a built-in Camera effect.
+        if (this.player.invuln > 0) return;
+        this.player.hp -= 1; this.player.invuln = 0.9;
+        this.geralt.setAlpha(0.35);
+        this.time.delayedCall(130, () => this.geralt.setAlpha(1));
+        this.cameras.main.shake(100, 0.003);
+        this.message.setText('Steel and silver. Watch your footing.');
+        this.time.delayedCall(850, () => { if (!this.choice && !this.ended) this.message.setText(''); });
+    }
+
+    killEnemy (enemy)
+    {
+        // Remove the data entry so updateEnemies no longer processes it, then
+        // destroy its visuals so Phaser stops drawing them.
+        this.enemies = this.enemies.filter((e) => e !== enemy);
+        enemy.view.destroy(); enemy.bar.destroy(); enemy.barBack.destroy();
+        this.kills++;
+        this.message.setText(enemy.type === 'drowner' ? 'The drowned dead return to the mud.' : 'The shade unravels in the dusk.');
+        this.time.delayedCall(1500, () => { if (!this.choice && !this.ended) this.message.setText(''); });
+    }
+
+    openChoice ()
+    {
+        // The story prompt is screen-space UI, so it remains centered as the
+        // Camera follows Geralt. Keys 1 and 2 choose the two outcomes.
+        this.choice = true;
+        this.panel = this.add.rectangle(512, 380, 670, 260, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
+        this.choiceTitle = this.add.text(512, 302, 'THE LESSER EVIL', { fontFamily: 'monospace', fontSize: '22px', color: COLORS.gold, letterSpacing: 3 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.choiceBody = this.add.text(512, 365, 'Renfri: “He says I am a monster. The town believes him.\nWill you let him hide behind his tower?”\n\nA witcher’s work is choosing which blood to leave on the snow.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 8 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.choiceOptions = this.add.text(512, 456, '[1] LOWER YOUR SWORD      [2] DRAW STEEL', { fontFamily: 'monospace', fontSize: '12px', color: '#e2bd76', letterSpacing: 1 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+    }
+
+    finishChoice (choice)
+    {
+        this.choice = false; this.ended = true; this.choiceResult = choice;
+        [this.panel, this.choiceTitle, this.choiceBody, this.choiceOptions].forEach((o) => o.destroy());
+        this.panel = this.add.rectangle(512, 382, 600, 240, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
+        this.introTitle = this.add.text(512, 320, choice === 'spare' ? 'THE WITCHER WALKS AWAY' : 'A BLOODY DAWN', { fontFamily: 'monospace', fontSize: '21px', color: COLORS.gold, letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        const copy = choice === 'spare'
+            ? 'The sword stays sheathed. The town will tell its own story.\nSome curses are made by fear; some are made by men.'
+            : 'Steel answers steel. By morning, Blaviken will name you\nthe Butcher. The choice was yours; the tale is theirs.';
+        this.introBody = this.add.text(512, 388, copy, { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introHint = this.add.text(512, 454, 'PRESS R TO PLAY AGAIN', { fontFamily: 'monospace', fontSize: '12px', color: '#d9af67', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.input.keyboard.once(Input.Keyboard.Events.KEY_DOWN + 'R', () => this.scene.restart());
+    }
+
+    gameOver ()
+    {
+        this.ended = true;
+        this.panel = this.add.rectangle(512, 382, 540, 200, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
+        this.introTitle = this.add.text(512, 337, 'THE ROAD CLAIMS ANOTHER', { fontFamily: 'monospace', fontSize: '20px', color: '#c87961', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introBody = this.add.text(512, 390, 'Even a witcher can be overwhelmed.\nThe village will remember the silence.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 8 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introHint = this.add.text(512, 445, 'PRESS R TO TRY AGAIN', { fontFamily: 'monospace', fontSize: '12px', color: '#d9af67', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.input.keyboard.once(Input.Keyboard.Events.KEY_DOWN + 'R', () => this.scene.restart());
     }
 }
