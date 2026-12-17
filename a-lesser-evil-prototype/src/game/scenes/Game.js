@@ -1,4 +1,4 @@
-import { Scene, Input, Math as PhaserMath } from 'phaser';
+import { Scene, Input, Math as PhaserMath, Scenes } from 'phaser';
 
 const WORLD = { width: 1728, height: 1280 };
 const COLORS = {
@@ -45,6 +45,24 @@ export class Game extends Scene
 
         // addKeys creates Key objects we can query each frame in update().
         this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,SPACE,Q,E,ONE,TWO,THREE,ESC,R');
+
+        // Phaser exposes the first connected controller as pad1. Listen for
+        // hot-plug events as well, and remove those listeners when this Scene shuts down.
+        this.pad = this.input.gamepad.pad1 || null;
+        this.padButtonWasDown = { A: false, B: false, X: false, Y: false };
+        this.onPadConnected = (pad) => {
+            if (!this.pad) this.pad = pad;
+        };
+        this.onPadDisconnected = (pad) => {
+            if (this.pad === pad) this.pad = this.input.gamepad.pad1 || null;
+            this.padButtonWasDown = { A: false, B: false, X: false, Y: false };
+        };
+        this.input.gamepad.on(Input.Gamepad.Events.CONNECTED, this.onPadConnected);
+        this.input.gamepad.on(Input.Gamepad.Events.DISCONNECTED, this.onPadDisconnected);
+        this.events.once(Scenes.Events.SHUTDOWN, () => {
+            this.input.gamepad.off(Input.Gamepad.Events.CONNECTED, this.onPadConnected);
+            this.input.gamepad.off(Input.Gamepad.Events.DISCONNECTED, this.onPadDisconnected);
+        });
 
         // Bounds keep the Camera inside the map. startFollow tracks Geralt;
         // the two 0.09 values smooth the camera's movement (horizontal, vertical).
@@ -292,7 +310,7 @@ export class Game extends Scene
         this.healthText = this.add.text(34, 54, 'VITALITY', { fontFamily: 'monospace', fontSize: '10px', color: '#c7bca2' }).setScrollFactor(0).setDepth(2001);
         this.hearts = this.add.text(120, 50, '♥ ♥ ♥ ♥ ♥', { fontFamily: 'monospace', fontSize: '16px', color: '#bd5948' }).setScrollFactor(0).setDepth(2001);
         this.goal = this.add.text(34, 77, 'CLEAR THE ROAD  ·  FIND THE OLD TOWER', { fontFamily: 'monospace', fontSize: '9px', color: '#a9a28d' }).setScrollFactor(0).setDepth(2001);
-        this.controls = this.add.text(1006, 28, 'WASD / ARROWS  MOVE\nSPACE  SWORD\nQ  IGNI\nE  TALK / GWENT', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
+        this.controls = this.add.text(1006, 28, 'WASD / STICK  MOVE\nSPACE / A  SWORD\nQ / X  IGNI\nE / B  TALK / GWENT', { fontFamily: 'monospace', fontSize: '11px', color: '#dfd4b8', align: 'right', lineSpacing: 6, backgroundColor: '#151816dd', padding: { x: 10, y: 9 } }).setOrigin(1, 0).setScrollFactor(0).setDepth(2001);
         this.igniStatus = this.add.text(34, 101, 'Q  IGNI  READY', { fontFamily: 'monospace', fontSize: '10px', color: '#e7a14f' }).setScrollFactor(0).setDepth(2001);
         this.message = this.add.text(512, 718, '', { fontFamily: 'monospace', fontSize: '13px', color: '#f0d99c', align: 'center', backgroundColor: '#181a17dd', padding: { x: 12, y: 8 } }).setOrigin(0.5).setScrollFactor(0).setDepth(2002);
         this.objective = this.add.text(1008, 738, 'BLAVIKEN  ·  DUSK', { fontFamily: 'monospace', fontSize: '10px', color: '#b9aa89' }).setOrigin(1).setScrollFactor(0).setDepth(2001);
@@ -305,14 +323,53 @@ export class Game extends Scene
         this.panel = this.add.rectangle(512, 382, 620, 250, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
         this.introTitle = this.add.text(512, 310, 'A LESSER EVIL', { fontFamily: 'monospace', fontSize: '27px', color: COLORS.gold, letterSpacing: 5 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
         this.introBody = this.add.text(512, 382, 'Blaviken is caught between a sorcerer and a band of outcasts.\nThe road is crawling with drowned dead and restless shades.\n\nClear a path to the tower. Then choose what a witcher should do.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
-        this.introHint = this.add.text(512, 472, 'PRESS ANY KEY TO BEGIN', { fontFamily: 'monospace', fontSize: '12px', color: '#d9af67', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.introHint = this.add.text(512, 472, 'PRESS ANY KEY  ·  CONTROLLER A TO BEGIN', { fontFamily: 'monospace', fontSize: '12px', color: '#d9af67', letterSpacing: 2 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
         this.started = false;
-        this.input.keyboard.once(Input.Keyboard.Events.ANY_KEY_DOWN, () => {
-            this.started = true;
-            [this.panel, this.introTitle, this.introBody, this.introHint].forEach((o) => o.destroy());
-            this.message.setText('The road is yours, witcher.').setAlpha(1);
-            this.time.delayedCall(2300, () => this.message.setText(''));
-        });
+        this.input.keyboard.once(Input.Keyboard.Events.ANY_KEY_DOWN, () => this.beginGame());
+    }
+
+    beginGame ()
+    {
+        if (this.started) return;
+        this.started = true;
+        [this.panel, this.introTitle, this.introBody, this.introHint].forEach((o) => o.destroy());
+        this.message.setText('The road is yours, witcher.').setAlpha(1);
+        this.time.delayedCall(2300, () => this.message.setText(''));
+    }
+
+    readPadButtons ()
+    {
+        // Gamepad buttons stay down for several frames, so convert them into
+        // one-frame presses, just like Keyboard.JustDown does for keys.
+        const pressed = { A: false, B: false, X: false, Y: false };
+        if (!this.pad) return pressed;
+
+        for (const button of Object.keys(pressed))
+        {
+            const isDown = Boolean(this.pad[button]);
+            pressed[button] = isDown && !this.padButtonWasDown[button];
+            this.padButtonWasDown[button] = isDown;
+        }
+        return pressed;
+    }
+
+    getControllerMove ()
+    {
+        if (!this.pad) return { x: 0, y: 0 };
+
+        const stick = this.pad.leftStick;
+        let x = stick.x + Number(this.pad.right) - Number(this.pad.left);
+        let y = stick.y + Number(this.pad.down) - Number(this.pad.up);
+        const magnitude = Math.hypot(x, y);
+
+        // Ignore small stick drift, then cap diagonal and stick-plus-D-pad values.
+        if (magnitude < 0.2) return { x: 0, y: 0 };
+        if (magnitude > 1)
+        {
+            x /= magnitude;
+            y /= magnitude;
+        }
+        return { x, y };
     }
 
     playSfx (key, volume = 0.45, rate = 1)
@@ -326,10 +383,20 @@ export class Game extends Scene
     {
         // Phaser calls update every frame. delta is elapsed milliseconds;
         // convert to seconds so movement speeds are expressed as pixels/second.
-        if (!this.started || this.ended) return;
+        const padPress = this.readPadButtons();
+        if (!this.started)
+        {
+            if (padPress.A || padPress.B) this.beginGame();
+            return;
+        }
+        if (this.ended)
+        {
+            if (padPress.A) this.scene.restart();
+            return;
+        }
         if (this.gwent)
         {
-            this.updateGwent();
+            this.updateGwent(padPress);
             return;
         }
         const dt = Math.min(delta / 1000, 0.04);
@@ -341,24 +408,36 @@ export class Game extends Scene
         // movement is not faster than horizontal or vertical movement.
         let dx = Number(this.keys.D.isDown || this.keys.RIGHT.isDown) - Number(this.keys.A.isDown || this.keys.LEFT.isDown);
         let dy = Number(this.keys.S.isDown || this.keys.DOWN.isDown) - Number(this.keys.W.isDown || this.keys.UP.isDown);
+        const controllerMove = this.getControllerMove();
+        const usingControllerMove = controllerMove.x !== 0 || controllerMove.y !== 0;
+        if (usingControllerMove)
+        {
+            dx = controllerMove.x;
+            dy = controllerMove.y;
+        }
         if (dx || dy)
         {
-            const len = Math.hypot(dx, dy); dx /= len; dy /= len;
-            const nextX = PhaserMath.Clamp(p.x + dx * p.speed * dt, 28, WORLD.width - 28);
-            const nextY = PhaserMath.Clamp(p.y + dy * p.speed * dt, 28, WORLD.height - 28);
+            const len = Math.hypot(dx, dy);
+            const speedScale = usingControllerMove ? Math.min(1, len) : 1;
+            dx /= len; dy /= len;
+            const nextX = PhaserMath.Clamp(p.x + dx * p.speed * speedScale * dt, 28, WORLD.width - 28);
+            const nextY = PhaserMath.Clamp(p.y + dy * p.speed * speedScale * dt, 28, WORLD.height - 28);
             // Test each axis separately: when a wall blocks one direction,
             // the other axis can still move, which lets Geralt slide along it.
             if (this.canStand(nextX, p.y)) p.x = nextX;
             if (this.canStand(p.x, nextY)) p.y = nextY;
             p.facing = { x: dx, y: dy };
         }
+        // Auto aim at the closest enemy in range. Movement direction remains
+        // the facing direction when no enemy is close enough to target.
+        if (!this.aimAtNearestEnemy(240) && (dx || dy)) p.facing = { x: dx, y: dy };
         this.geralt.setPosition(p.x, p.y).setDepth(p.y + 20);
         this.shadow.setPosition(p.x, p.y + 13).setDepth(p.y + 1);
-        this.geralt.rotation = dx < 0 ? Math.PI : 0;
+        this.geralt.rotation = p.facing.x < 0 ? Math.PI : 0;
         // JustDown fires once when a key changes from up to down. Use it for
         // actions; isDown above is better for continuous movement.
-        if (Input.Keyboard.JustDown(this.keys.SPACE) && p.attack <= 0) this.swing();
-        if (Input.Keyboard.JustDown(this.keys.Q) && p.igniCooldown <= 0) this.castIgni();
+        if ((Input.Keyboard.JustDown(this.keys.SPACE) || padPress.A) && p.attack <= 0) this.swing();
+        if ((Input.Keyboard.JustDown(this.keys.Q) || padPress.X) && p.igniCooldown <= 0) this.castIgni();
         this.updateEnemies(dt, time);
         this.igniStatus.setText(p.igniCooldown <= 0 ? 'Q  IGNI  READY' : `Q  IGNI  ${p.igniCooldown.toFixed(1)}s`);
         this.igniStatus.setColor(p.igniCooldown <= 0 ? '#e7a14f' : '#817968');
@@ -372,7 +451,7 @@ export class Game extends Scene
         if (nearCardSharp)
         {
             this.message.setText('Press E to play Gwent');
-            if (Input.Keyboard.JustDown(this.keys.E))
+            if (Input.Keyboard.JustDown(this.keys.E) || padPress.B)
             {
                 this.openGwent();
                 return;
@@ -383,13 +462,13 @@ export class Game extends Scene
         if (!this.choice && nearRenfri && this.enemies.length === 0)
         {
             this.message.setText('Press E to face Renfri');
-            if (Input.Keyboard.JustDown(this.keys.E)) this.openChoice();
+            if (Input.Keyboard.JustDown(this.keys.E) || padPress.B) this.openChoice();
         }
         else if (!this.choice && this.message.text === 'Press E to face Renfri' && (!nearRenfri || this.enemies.length)) this.message.setText('');
         if (this.choice)
         {
-            if (Input.Keyboard.JustDown(this.keys.ONE)) this.finishChoice('spare');
-            if (Input.Keyboard.JustDown(this.keys.TWO)) this.finishChoice('strike');
+            if (Input.Keyboard.JustDown(this.keys.ONE) || padPress.X) this.finishChoice('spare');
+            if (Input.Keyboard.JustDown(this.keys.TWO) || padPress.Y) this.finishChoice('strike');
         }
         if (p.hp <= 0) this.gameOver();
     }
@@ -399,6 +478,31 @@ export class Game extends Scene
         // The player is represented for collision purposes by a small box
         // around their feet. This avoids Phaser Physics setup for a tiny demo.
         return !this.obstacles.some((r) => x + 7 > r.x && x - 7 < r.x + r.w && y + 5 > r.y && y - 5 < r.y + r.h);
+    }
+
+    aimAtNearestEnemy (range)
+    {
+        const p = this.player;
+        let target = null;
+        let nearestDistance = range;
+
+        for (const enemy of this.enemies)
+        {
+            const distance = PhaserMath.Distance.Between(p.x, p.y, enemy.x, enemy.y);
+            if (distance < nearestDistance)
+            {
+                target = enemy;
+                nearestDistance = distance;
+            }
+        }
+
+        if (!target) return false;
+
+        const dx = target.x - p.x;
+        const dy = target.y - p.y;
+        const distance = Math.hypot(dx, dy) || 1;
+        p.facing = { x: dx / distance, y: dy / distance };
+        return true;
     }
 
     swing ()
@@ -508,9 +612,9 @@ export class Game extends Scene
         this.renderGwent();
     }
 
-    updateGwent ()
+    updateGwent (padPress)
     {
-        if (Input.Keyboard.JustDown(this.keys.ESC))
+        if (Input.Keyboard.JustDown(this.keys.ESC) || padPress.B)
         {
             this.closeGwent();
             return;
@@ -518,13 +622,13 @@ export class Game extends Scene
 
         if (this.gwent.finished)
         {
-            if (Input.Keyboard.JustDown(this.keys.R)) this.openGwent();
+            if (Input.Keyboard.JustDown(this.keys.R) || padPress.A) this.openGwent();
             return;
         }
 
-        if (Input.Keyboard.JustDown(this.keys.ONE)) this.playGwentCard(0);
-        else if (Input.Keyboard.JustDown(this.keys.TWO)) this.playGwentCard(1);
-        else if (Input.Keyboard.JustDown(this.keys.THREE)) this.playGwentCard(2);
+        if (Input.Keyboard.JustDown(this.keys.ONE) || padPress.A) this.playGwentCard(0);
+        else if (Input.Keyboard.JustDown(this.keys.TWO) || padPress.X) this.playGwentCard(1);
+        else if (Input.Keyboard.JustDown(this.keys.THREE) || padPress.Y) this.playGwentCard(2);
     }
 
     playGwentCard (handIndex)
@@ -571,7 +675,7 @@ export class Game extends Scene
                     ? 'YOU LOSE — THE CARD SHARP COLLECTS THE STAKES.'
                     : 'A DRAW — THE NEXT ROUND WILL SETTLE IT.';
             addPanelObject(this.add.text(512, 380, result, { fontFamily: 'monospace', fontSize: '12px', color: '#e8d49f', align: 'center', wordWrap: { width: 580 } }).setOrigin(0.5));
-            addPanelObject(this.add.text(512, 480, '[R] PLAY AGAIN       [ESC] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '12px', color: '#dfb86e' }).setOrigin(0.5));
+            addPanelObject(this.add.text(512, 480, '[R / A] PLAY AGAIN       [ESC / B] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '11px', color: '#dfb86e' }).setOrigin(0.5));
             return;
         }
 
@@ -579,12 +683,13 @@ export class Game extends Scene
         this.gwent.hand.forEach((card, index) => {
             const x = cardX[index];
             addPanelObject(this.add.rectangle(x, 400, 150, 150, 0x34362f).setStrokeStyle(2, 0x85734f));
-            addPanelObject(this.add.text(x, 348, `[${index + 1}]`, { fontFamily: 'monospace', fontSize: '12px', color: '#dbbd7b' }).setOrigin(0.5));
+            const controllerButton = ['A', 'X', 'Y'][index];
+            addPanelObject(this.add.text(x, 348, `[${index + 1} / ${controllerButton}]`, { fontFamily: 'monospace', fontSize: '12px', color: '#dbbd7b' }).setOrigin(0.5));
             addPanelObject(this.add.text(x, 392, card.name, { fontFamily: 'monospace', fontSize: '11px', color: '#e0dccd', align: 'center', wordWrap: { width: 130 } }).setOrigin(0.5));
             addPanelObject(this.add.text(x, 438, `POWER ${card.power}`, { fontFamily: 'monospace', fontSize: '12px', color: '#dfb86e' }).setOrigin(0.5));
         });
-        addPanelObject(this.add.text(512, 525, 'PLAY THE CARD KEYED 1, 2, OR 3. HIGHER POWER WINS THE ROUND.', { fontFamily: 'monospace', fontSize: '10px', color: '#b8b09e' }).setOrigin(0.5));
-        addPanelObject(this.add.text(512, 555, '[ESC] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '10px', color: '#898270' }).setOrigin(0.5));
+        addPanelObject(this.add.text(512, 525, 'PLAY WITH 1 / 2 / 3 OR A / X / Y. HIGHER POWER WINS.', { fontFamily: 'monospace', fontSize: '10px', color: '#b8b09e' }).setOrigin(0.5));
+        addPanelObject(this.add.text(512, 555, '[ESC / B] LEAVE THE TABLE', { fontFamily: 'monospace', fontSize: '10px', color: '#898270' }).setOrigin(0.5));
     }
 
     closeGwent ()
@@ -707,7 +812,7 @@ export class Game extends Scene
         this.panel = this.add.rectangle(512, 380, 670, 260, 0x171916, 0.97).setScrollFactor(0).setDepth(3000).setStrokeStyle(2, 0x9a7946);
         this.choiceTitle = this.add.text(512, 302, 'THE LESSER EVIL', { fontFamily: 'monospace', fontSize: '22px', color: COLORS.gold, letterSpacing: 3 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
         this.choiceBody = this.add.text(512, 365, 'Renfri: “He says I am a monster. The town believes him.\nWill you let him hide behind his tower?”\n\nA witcher’s work is choosing which blood to leave on the snow.', { fontFamily: 'monospace', fontSize: '13px', color: '#d5cfbd', align: 'center', lineSpacing: 8 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
-        this.choiceOptions = this.add.text(512, 456, '[1] LOWER YOUR SWORD      [2] DRAW STEEL', { fontFamily: 'monospace', fontSize: '12px', color: '#e2bd76', letterSpacing: 1 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
+        this.choiceOptions = this.add.text(512, 456, '[1 / X] LOWER YOUR SWORD      [2 / Y] DRAW STEEL', { fontFamily: 'monospace', fontSize: '11px', color: '#e2bd76', letterSpacing: 1 }).setOrigin(0.5).setScrollFactor(0).setDepth(3001);
     }
 
     finishChoice (choice)

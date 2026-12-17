@@ -11,6 +11,7 @@ From this directory, run `npm install` once, then `npm run dev` and open the loc
 - **WASD / arrow keys:** move
 - **Space:** swing the sword
 - **Q:** cast Igni (fire burst; recharges in 4 seconds)
+- **Xbox controller:** left stick or D-pad to move, A to attack, X for Igni, B to interact
 - **E near the Card Sharp:** play a quick three-round Gwent match
 - **1 / 2 / 3 during Gwent:** play the matching strength card
 - **Esc during Gwent:** leave the table

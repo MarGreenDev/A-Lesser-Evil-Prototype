@@ -15,6 +15,7 @@ const config = {
     pixelArt: true,
     antialias: false,
     roundPixels: true,
+    input: { gamepad: true },
     scale: {
         mode: Scale.FIT,
         autoCenter: Scale.CENTER_BOTH
